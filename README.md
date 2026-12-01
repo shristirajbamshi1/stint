@@ -25,6 +25,8 @@ contracted week they were.
   installed this, added by date and counted everywhere.
 - **Days off.** Leave reduces that week's target instead of leaving a
   hole in it.
+- **An hourly nudge.** Between hours you choose, a small window asking
+  you to stand up — skipped when you are away from the Mac.
 - **Detours.** Time to leave out — side projects, personal errands —
   subtracted without touching the underlying record.
 
@@ -81,6 +83,7 @@ WORKTRACKER_HOME=~/Documents/hours ./install.sh
 | `sample_seconds` | 20 | how often it looks |
 | `watch_processes` | `[]` | names to watch in the process list, for "open" and "busy" figures |
 | `busy_cpu_percent` | 10 | CPU above which a watched program counts as busy |
+| `breaks` | `{}` | the stand-up nudge: `{"from_hour": 10, "to_hour": 17, "every_minutes": 60, "snooze_minutes": 10}` |
 
 Set `daily_target_hours` and the weekly figure becomes a total rather
 than something divided evenly — useful for a contract like six hours on

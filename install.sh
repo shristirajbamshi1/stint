@@ -49,6 +49,11 @@ EXTRA='<key>StartCalendarInterval</key>
     <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>50</integer></dict>'
 write_agent com.worktracker.excel "$PY" "$CODE/worklog_excel.py"
 
+# --- the hourly nudge to stand up
+EXTRA='<key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>'
+write_agent com.worktracker.breaks "$PY" "$CODE/worklog_breaks.py"
+
 # --- a small app bundle for the window, kept with your data
 APP="$DATA/WorkTracker.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -84,7 +89,7 @@ else
     echo "Keeping the settings already in $DATA/settings.json"
 fi
 
-for job in com.worktracker com.worktracker.excel; do
+for job in com.worktracker com.worktracker.excel com.worktracker.breaks; do
     launchctl unload "$AGENTS/$job.plist" 2>/dev/null || true
     launchctl load "$AGENTS/$job.plist"
 done
