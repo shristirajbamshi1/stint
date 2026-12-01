@@ -40,14 +40,14 @@ DEFAULTS = {
     "close_after_seconds": 120,
 }
 
-NUDGES = [
-    ("Stand up",      "Up on your feet for a minute. Shoulders back."),
-    ("Stretch",       "Neck, shoulders, wrists. Slowly."),
-    ("Take a break",  "Step away from the screen for a few minutes."),
-    ("Drink water",   "A full glass. Now, not in a minute."),
+# Worked through in order, with a countdown for each.
+ROUTINE = [
+    ("Take a break", "Step away from the screen. Stand up and stretch.", 60),
+    ("Drink water",  "A glass of water.",                                60),
 ]
 
 BG, FG, DIM = "#1c1c1e", "#f2f2f7", "#8e8e93"
+TRACK = "#2f2f31"
 GREEN, BTN, BTN_HOV = "#30d158", "#2c2c2e", "#3a3a3c"
 
 
@@ -100,10 +100,9 @@ def sitting_text():
 
 
 def popup(conf):
-    """Show the nudge. Returns True if snoozed."""
-    title, line = random.choice(NUDGES)
-    note = sitting_text()
-    snoozed = {"yes": False}
+    """Work through the routine, a minute each. True if snoozed."""
+    state = {"step": 0, "left": ROUTINE[0][2], "snoozed": False,
+             "running": True}
 
     root = tk.Tk()
     root.title("Break")
@@ -113,47 +112,101 @@ def popup(conf):
 
     pad = tk.Frame(root, bg=BG, padx=30, pady=24)
     pad.pack()
-    tk.Label(pad, text=title, bg=BG, fg=GREEN,
-             font=("Helvetica", 26, "bold")).pack(anchor="w")
-    tk.Label(pad, text=line, bg=BG, fg=FG,
-             font=("Helvetica", 13)).pack(anchor="w", pady=(6, 0))
-    if note:
-        tk.Label(pad, text=note, bg=BG, fg=DIM,
-                 font=("Helvetica", 11)).pack(anchor="w", pady=(10, 0))
 
-    row = tk.Frame(pad, bg=BG)
-    row.pack(anchor="e", pady=(20, 0))
+    step_label = tk.Label(pad, text="", bg=BG, fg=DIM,
+                          font=("Helvetica", 11))
+    step_label.pack(anchor="w")
+    title = tk.Label(pad, text="", bg=BG, fg=GREEN,
+                     font=("Helvetica", 26, "bold"))
+    title.pack(anchor="w")
+    line = tk.Label(pad, text="", bg=BG, fg=FG, font=("Helvetica", 13))
+    line.pack(anchor="w", pady=(4, 0))
 
-    def close(_event=None):
+    clock = tk.Label(pad, text="", bg=BG, fg=FG,
+                     font=("Helvetica", 44, "bold"))
+    clock.pack(anchor="w", pady=(12, 0))
+
+    bar = tk.Canvas(pad, width=320, height=6, bg=BG,
+                    highlightthickness=0, bd=0)
+    bar.pack(anchor="w", pady=(4, 0))
+
+    note = tk.Label(pad, text=sitting_text(), bg=BG, fg=DIM,
+                    font=("Helvetica", 11))
+    note.pack(anchor="w", pady=(10, 0))
+
+    def draw():
+        name, says, length = ROUTINE[state["step"]]
+        step_label.config(text="%d of %d" % (state["step"] + 1,
+                                             len(ROUTINE)))
+        title.config(text=name)
+        line.config(text=says)
+        left = max(0, state["left"])
+        clock.config(text="%d:%02d" % (left // 60, left % 60))
+        bar.delete("all")
+        bar.create_rectangle(0, 0, 320, 6, fill=TRACK, width=0)
+        done = 320 * (length - left) / float(length)
+        if done > 0:
+            bar.create_rectangle(0, 0, done, 6, fill=GREEN, width=0)
+
+    def finish(_event=None):
+        state["running"] = False
         root.destroy()
 
     def snooze(_event=None):
-        snoozed["yes"] = True
-        root.destroy()
+        state["snoozed"] = True
+        finish()
 
+    def skip(_event=None):
+        advance()
+
+    def advance():
+        state["step"] += 1
+        if state["step"] >= len(ROUTINE):
+            title.config(text="Done")
+            line.config(text="Back to it.")
+            step_label.config(text="")
+            clock.config(text="")
+            bar.delete("all")
+            root.after(2500, finish)
+            state["running"] = False
+            return
+        state["left"] = ROUTINE[state["step"]][2]
+        draw()
+
+    def tick():
+        if not state["running"]:
+            return
+        state["left"] -= 1
+        if state["left"] <= 0:
+            advance()
+        else:
+            draw()
+        if state["running"]:
+            root.after(1000, tick)
+
+    row = tk.Frame(pad, bg=BG)
+    row.pack(anchor="e", pady=(18, 0))
     for text, action in (("Snooze %d min" % conf["snooze_minutes"], snooze),
-                         ("Done", close)):
-        b = tk.Label(row, text=text, bg=BTN, fg=FG, padx=18, pady=8,
+                         ("Skip", skip), ("Stop", finish)):
+        b = tk.Label(row, text=text, bg=BTN, fg=FG, padx=16, pady=7,
                      font=("Helvetica", 11), cursor="pointinghand")
         b.pack(side="left", padx=(10, 0))
         b.bind("<Button-1>", lambda _e, a=action: a())
         b.bind("<Enter>", lambda e: e.widget.config(bg=BTN_HOV))
         b.bind("<Leave>", lambda e: e.widget.config(bg=BTN))
 
-    root.bind("<Escape>", close)
-    root.bind("<Return>", close)
+    root.bind("<Escape>", finish)
+    root.bind("<space>", skip)
 
+    draw()
     root.update_idletasks()
     w, h = root.winfo_width(), root.winfo_height()
-    x = (root.winfo_screenwidth() - w) // 2
-    y = (root.winfo_screenheight() - h) // 3
-    root.geometry("+%d+%d" % (x, y))
-
-    # never leave it sitting there for ever
-    root.after(int(conf["close_after_seconds"]) * 1000, close)
+    root.geometry("+%d+%d" % ((root.winfo_screenwidth() - w) // 2,
+                              (root.winfo_screenheight() - h) // 3))
     root.lift()
+    root.after(1000, tick)
     root.mainloop()
-    return snoozed["yes"]
+    return state["snoozed"]
 
 
 def next_due(conf, after):
