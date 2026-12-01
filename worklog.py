@@ -6,36 +6,36 @@ A background process samples every 20 seconds: how long since your last
 keystroke or mouse move, which app has focus, and whether a program you
 name is running or using CPU.
 
-    python3 worklog.py watch              # the loop the timer runs
-    python3 worklog.py today              # today in detail
-    python3 worklog.py week               # this week against your target
-    python3 worklog.py week last          # the week before
-    python3 worklog.py balance            # surplus/deficit, week by week
-    python3 worklog.py day yesterday      # one day
-    python3 worklog.py day 2026-11-28     # ...by date
-    python3 worklog.py day friday         # ...by weekday (most recent)
-    python3 worklog.py report --days 30   # several days at once
-    python3 worklog.py leave              # days off that reduce the target
-    python3 worklog.py off 2026-12-24     # mark a day off
-    python3 worklog.py off 24 Dec to 2 Jan
-    python3 worklog.py off friday half
-    python3 worklog.py unoff 2            # drop day-off entry 2
-    python3 worklog.py activity           # time by activity, today
-    python3 worklog.py activity week      # ...this week
-    python3 worklog.py activity month
-    python3 worklog.py detour 09:00-10:30 building the tracker
-    python3 worklog.py detour monday 1:30 side project
-    python3 worklog.py detours             # time excluded, and why
-    python3 worklog.py undetour 2
-    python3 worklog.py restore            # put back the last thing removed
-    python3 worklog.py add 2026-11-28 09:30-12:51 writing
-    python3 worklog.py add 2026-11-26 2:30 Claude
-    python3 worklog.py manual             # hand-entered time on record
-    python3 worklog.py undo               # drop the last entry you added
-    python3 worklog.py remove 3           # drop entry 3 from that list
-    python3 worklog.py setup              # set your hours, first time
-    python3 worklog.py settings           # show them
-    python3 worklog.py probe              # check it can read the Mac
+    stint watch              # the loop the timer runs
+    stint today              # today in detail
+    stint week               # this week against your target
+    stint week last          # the week before
+    stint balance            # surplus/deficit, week by week
+    stint day yesterday      # one day
+    stint day 2026-11-28     # ...by date
+    stint day friday         # ...by weekday (most recent)
+    stint report --days 30   # several days at once
+    stint leave              # days off that reduce the target
+    stint off 2026-12-24     # mark a day off
+    stint off 24 Dec to 2 Jan
+    stint off friday half
+    stint unoff 2            # drop day-off entry 2
+    stint activity           # time by activity, today
+    stint activity week      # ...this week
+    stint activity month
+    stint detour 09:00-10:30 building the tracker
+    stint detour monday 1:30 side project
+    stint detours             # time excluded, and why
+    stint undetour 2
+    stint restore            # put back the last thing removed
+    stint add 2026-11-28 09:30-12:51 writing
+    stint add 2026-11-26 2:30 Claude
+    stint manual             # hand-entered time on record
+    stint undo               # drop the last entry you added
+    stint remove 3           # drop entry 3 from that list
+    stint setup              # set your hours, first time
+    stint settings           # show them
+    stint probe              # check it can read the Mac
 
 The log is plain text in activity.log, in this folder. Days off go in
 leave.txt, and time you add by hand - work away from the Mac, or days
@@ -47,7 +47,9 @@ import os, sys, time, json, datetime, subprocess, collections
 # Where the code lives, and where your hours live. Keeping them apart
 # means updating the code never touches your data or your settings.
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.expanduser(os.environ.get("WORKTRACKER_HOME", "~/worktracker"))
+DATA = os.path.expanduser(os.environ.get("STINT_HOME")
+                          or os.environ.get("WORKTRACKER_HOME")
+                          or "~/stint")
 
 LOG           = os.path.join(DATA, "activity.log")
 LEAVE_FILE    = os.path.join(DATA, "leave.txt")
@@ -1161,7 +1163,7 @@ def report(days):
     rows = read_log()
     if not rows:
         print("Nothing recorded yet. Is the tracker running?")
-        print("Check with:  launchctl list | grep worktracker")
+        print("Check with:  launchctl list | grep stint")
         return
     leave = load_leave()
     first = datetime.date.today() - datetime.timedelta(days=days - 1)

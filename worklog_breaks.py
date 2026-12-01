@@ -9,7 +9,7 @@ and interrupts once it passes an hour, inside the hours you set. Walk
 away and the sitting ends, so you are never nudged at an empty desk or
 scolded for a break you have already taken.
 
-Settings, if ~/worktracker/settings.json exists:
+Settings, if ~/stint/settings.json exists:
 
     "breaks": {
         "from_hour": 9,

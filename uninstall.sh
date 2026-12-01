@@ -1,10 +1,10 @@
 #!/bin/bash
-# Stop worktracker and remove its background jobs.
+# Stop stint and remove its background jobs.
 # Your hours are left where they are.
 AGENTS="$HOME/Library/LaunchAgents"
-DATA="${WORKTRACKER_HOME:-$HOME/worktracker}"
-for job in com.worktracker com.worktracker.excel com.worktracker.menubar \
-           com.worktracker.breaks; do
+DATA="${STINT_HOME:-${WORKTRACKER_HOME:-$HOME/stint}}"
+for job in com.stint com.stint.excel com.stint.menubar \
+           com.stint.breaks; do
     launchctl unload "$AGENTS/$job.plist" 2>/dev/null
     rm -f "$AGENTS/$job.plist"
 done

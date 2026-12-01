@@ -25,8 +25,10 @@ contracted week they were.
   installed this, added by date and counted everywhere.
 - **Days off.** Leave reduces that week's target instead of leaving a
   hole in it.
-- **An hourly nudge.** Between hours you choose, a small window asking
-  you to stand up — skipped when you are away from the Mac.
+- **A nudge after an hour.** Once you have worked an hour without
+  stopping, a short routine appears — take a break, then drink water —
+  a minute each with a countdown. Nothing fires when you are away from
+  the Mac, and a real break resets the hour.
 - **Detours.** Time to leave out — side projects, personal errands —
   subtracted without touching the underlying record.
 
@@ -36,13 +38,13 @@ Requires macOS and Python 3.
 
 ```
 git clone https://github.com/shristirajbamshi1/stint.git
-cd worktracker
+cd stint
 ./install.sh
 ```
 
 It asks three questions — how many hours a week, which days you work,
 and whether to watch a particular program — then starts counting and
-adds a `work` shortcut to your shell.
+adds a `stint` shortcut to your shell.
 
 Optional extras:
 
@@ -54,24 +56,24 @@ pip3 install rumps        # the menu bar item
 ## Code here, hours there
 
 The code stays in the folder you cloned. Your hours, settings and
-generated spreadsheet live in `~/worktracker`, which nothing in this
+generated spreadsheet live in `~/stint`, which nothing in this
 repository ever writes to. So updating is just:
 
 ```
 git pull
 ```
 
-Nothing of yours is touched. Point `WORKTRACKER_HOME` somewhere else if
+Nothing of yours is touched. Point `STINT_HOME` somewhere else if
 you would rather your data lived elsewhere:
 
 ```
-WORKTRACKER_HOME=~/Documents/hours ./install.sh
+STINT_HOME=~/Documents/hours ./install.sh
 ```
 
 ## Settings
 
-`work setup` covers the common ones. Everything else is in
-`~/worktracker/settings.json`:
+`stint setup` covers the common ones. Everything else is in
+`~/stint/settings.json`:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -83,39 +85,40 @@ WORKTRACKER_HOME=~/Documents/hours ./install.sh
 | `sample_seconds` | 20 | how often it looks |
 | `watch_processes` | `[]` | names to watch in the process list, for "open" and "busy" figures |
 | `busy_cpu_percent` | 10 | CPU above which a watched program counts as busy |
-| `breaks` | `{}` | the stand-up nudge: `{"from_hour": 10, "to_hour": 17, "every_minutes": 60, "snooze_minutes": 10}` |
+| `breaks` | `{}` | the break routine: `{"from_hour": 9, "to_hour": 17, "after_minutes": 60, "snooze_minutes": 10}` |
 
 Set `daily_target_hours` and the weekly figure becomes a total rather
 than something divided evenly — useful for a contract like six hours on
 Monday and three on Friday.
 
 Which apps count as which activity is a separate file,
-`~/worktracker/activities.txt`, written the first time you run
-`work activity`.
+`~/stint/activities.txt`, written the first time you run
+`stint activity`.
 
 ## Using it
 
 ```
-work setup                      your hours, any time
-work settings                   what it is using now
-work today                      today in detail
-work week                       this week against your target
-work balance                    surplus or deficit, week by week
-work day friday                 any past day
-work activity week              time by activity rather than by app
-work add monday 09:00-12:00     time you spent away from the Mac
-work off 24 Dec to 2 Jan        days off
-work detour 2:00 side project   time to leave out
-work manual / leave / detours   what you have entered, numbered
-work remove 3 / unoff 2         take one out
-work restore                    put back the last thing removed
+stint setup                     your hours, any time
+stint settings                  what it is using now
+stint today                     today in detail
+stint week                      this week against your target
+stint balance                   surplus or deficit, week by week
+stint day friday                any past day
+stint activity week             time by activity rather than by app
+stint add monday 09:00-12:00    time you spent away from the Mac
+stint off 24 Dec to 2 Jan       days off
+stint detour 2:00 side project  time to leave out
+stint manual / leave / detours  what you have entered, numbered
+stint remove 3 / unoff 2        take one out
+stint restore                   put back the last thing removed
 ```
 
 The window and the menu bar item do the same things with buttons.
+The break routine runs on its own once installed.
 
 ## Where your data lives
 
-Everything sits in `~/worktracker` as plain text you can read and edit:
+Everything sits in `~/stint` as plain text you can read and edit:
 
 | File | What it holds |
 |---|---|
