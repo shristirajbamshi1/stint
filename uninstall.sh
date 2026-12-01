@@ -1,13 +1,14 @@
 #!/bin/bash
-# Stop and remove worktracker. Your log files are left alone.
+# Stop worktracker and remove its background jobs.
+# Your hours are left where they are.
 AGENTS="$HOME/Library/LaunchAgents"
-for job in com.worktracker com.worktracker.excel com.worktracker.menubar \
-           com.worktracker.window; do
+DATA="${WORKTRACKER_HOME:-$HOME/worktracker}"
+for job in com.worktracker com.worktracker.excel com.worktracker.menubar; do
     launchctl unload "$AGENTS/$job.plist" 2>/dev/null
     rm -f "$AGENTS/$job.plist"
 done
 pkill -f worklog_window.py 2>/dev/null
 pkill -f worklog_menubar.py 2>/dev/null
-echo "Stopped and unloaded."
-echo "Your data is still in ~/worktracker - delete that folder yourself"
-echo "if you want it gone."
+echo "Stopped."
+echo "Your hours are still in $DATA - delete that folder yourself if you"
+echo "want them gone. The code is wherever you cloned it."

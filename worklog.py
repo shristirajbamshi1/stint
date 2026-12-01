@@ -33,6 +33,8 @@ name is running or using CPU.
     python3 worklog.py manual             # hand-entered time on record
     python3 worklog.py undo               # drop the last entry you added
     python3 worklog.py remove 3           # drop entry 3 from that list
+    python3 worklog.py setup              # set your hours, first time
+    python3 worklog.py settings           # show them
     python3 worklog.py probe              # check it can read the Mac
 
 The log is plain text in activity.log, in this folder. Days off go in
@@ -40,36 +42,83 @@ leave.txt, and time you add by hand - work away from the Mac, or days
 before tracking started - goes in manual.txt. All three are read
 together, so hand-entered time counts everywhere.
 """
-import os, sys, time, datetime, subprocess, collections
+import os, sys, time, json, datetime, subprocess, collections
 
-# ---- your working pattern ---------------------------------------------
-WEEKLY_TARGET_HOURS = 37.5
-WORK_WEEKDAYS       = (0, 1, 2, 3, 4)     # Monday = 0
-# -----------------------------------------------------------------------
+# Where the code lives, and where your hours live. Keeping them apart
+# means updating the code never touches your data or your settings.
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.expanduser(os.environ.get("WORKTRACKER_HOME", "~/worktracker"))
 
-SAMPLE_SECONDS = 20
-IDLE_LIMIT     = 300
-GAP_MINUTES    = 20
-BUSY_CPU       = 10.0
+LOG           = os.path.join(DATA, "activity.log")
+LEAVE_FILE    = os.path.join(DATA, "leave.txt")
+MANUAL_FILE   = os.path.join(DATA, "manual.txt")
+ACTIVITY_FILE = os.path.join(DATA, "activities.txt")
+DETOUR_FILE   = os.path.join(DATA, "detour.txt")
+TRASH_FILE    = os.path.join(DATA, "removed.txt")
+SETTINGS_FILE = os.path.join(DATA, "settings.json")
 
-# Name a program here to see how long it was running and busy,
-# matched against the process list. Leave empty to skip it.
-PROJECT_MARKERS = ()
+DEFAULT_SETTINGS = {
+    "weekly_target_hours": 37.5,
+    "work_weekdays":       [0, 1, 2, 3, 4],      # Monday = 0
+    "daily_target_hours":  {},                   # e.g. {"0": 6, "4": 3}
+    "idle_limit_seconds":  300,
+    "gap_minutes":         20,
+    "sample_seconds":      20,
+    "watch_processes":     [],
+    "busy_cpu_percent":    10.0,
+}
 
-HERE       = os.path.dirname(os.path.abspath(__file__))
-LOG        = os.path.join(HERE, "activity.log")
-LEAVE_FILE  = os.path.join(HERE, "leave.txt")
-MANUAL_FILE   = os.path.join(HERE, "manual.txt")
-ACTIVITY_FILE = os.path.join(HERE, "activities.txt")
-DETOUR_FILE   = os.path.join(HERE, "detour.txt")
-TRASH_FILE    = os.path.join(HERE, "removed.txt")
+
+def load_settings():
+    """Settings from settings.json, falling back to the defaults."""
+    values = dict(DEFAULT_SETTINGS)
+    try:
+        with open(SETTINGS_FILE) as fh:
+            stored = json.load(fh)
+        if isinstance(stored, dict):
+            values.update({k: v for k, v in stored.items()
+                           if k in DEFAULT_SETTINGS})
+    except (OSError, ValueError):
+        pass
+    return values
+
+
+def save_settings(values):
+    os.makedirs(DATA, exist_ok=True)
+    merged = dict(DEFAULT_SETTINGS)
+    merged.update(values)
+    with open(SETTINGS_FILE, "w") as fh:
+        json.dump(merged, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    return merged
+
+
+SETTINGS = load_settings()
+
+WEEKLY_TARGET_HOURS = float(SETTINGS["weekly_target_hours"])
+WORK_WEEKDAYS       = tuple(int(d) for d in SETTINGS["work_weekdays"])
+PER_DAY_HOURS       = {int(k): float(v)
+                       for k, v in SETTINGS["daily_target_hours"].items()}
+SAMPLE_SECONDS      = int(SETTINGS["sample_seconds"])
+IDLE_LIMIT          = int(SETTINGS["idle_limit_seconds"])
+GAP_MINUTES         = int(SETTINGS["gap_minutes"])
+BUSY_CPU            = float(SETTINGS["busy_cpu_percent"])
+PROJECT_MARKERS     = tuple(SETTINGS["watch_processes"])
 
 NEW_STAMP = "%Y-%m-%d %H:%M:%S"
 OLD_STAMP = "%Y-%m-%d %H:%M"
 WEEKDAYS  = ["monday", "tuesday", "wednesday", "thursday", "friday",
              "saturday", "sunday"]
 
-DAILY_TARGET = WEEKLY_TARGET_HOURS * 60.0 / len(WORK_WEEKDAYS)   # minutes
+DAILY_TARGET = (WEEKLY_TARGET_HOURS * 60.0 / len(WORK_WEEKDAYS)
+                if WORK_WEEKDAYS else 0.0)        # minutes
+
+
+def target_for_weekday(weekday):
+    """Minutes expected on this weekday, before any leave."""
+    if weekday in PER_DAY_HOURS:
+        return PER_DAY_HOURS[weekday] * 60.0
+    return DAILY_TARGET if weekday in WORK_WEEKDAYS else 0.0
 
 LABELS = {
     "python": "Python", "python3": "Python", "code": "VS Code",
@@ -700,12 +749,11 @@ def first_day():
 
 def day_target(date, leave=None):
     """Minutes expected on this date, after any leave."""
-    if date.weekday() not in WORK_WEEKDAYS:
-        return 0.0
-    if date < first_day():
+    base = target_for_weekday(date.weekday())
+    if not base or date < first_day():
         return 0.0
     off = (leave if leave is not None else load_leave()).get(date, 0.0)
-    return DAILY_TARGET * (1.0 - off)
+    return base * (1.0 - off)
 
 
 def week_start(date):
@@ -1009,6 +1057,82 @@ def show_detours():
     print("A bare duration comes off the end of that day.")
 
 
+def ask(prompt, default):
+    try:
+        answer = input("%s [%s]: " % (prompt, default)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return str(default)
+    return answer or str(default)
+
+
+def setup():
+    """Ask the few things that differ from person to person."""
+    current = load_settings()
+    print("\nSetting up. Press Enter to keep what is in brackets.\n")
+
+    hours = current["weekly_target_hours"]
+    while True:
+        raw = ask("Hours you are contracted for each week", hours)
+        try:
+            hours = float(raw.replace(",", "."))
+            break
+        except ValueError:
+            print("   a number, like 37.5 or 22.2")
+
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    default_days = ",".join(names[d] for d in current["work_weekdays"])
+    while True:
+        raw = ask("Days you work, comma separated", default_days)
+        chosen = []
+        for bit in raw.split(","):
+            bit = bit.strip().lower()[:3]
+            if bit in [n.lower() for n in names]:
+                chosen.append([n.lower() for n in names].index(bit))
+        if chosen:
+            break
+        print("   for example:  Mon,Tue,Wed,Thu,Fri")
+
+    watch = ask("A program to watch, or none", 
+                ",".join(current["watch_processes"]) or "none")
+    processes = [] if watch.strip().lower() in ("none", "") \
+        else [w.strip() for w in watch.split(",") if w.strip()]
+
+    saved = save_settings({
+        "weekly_target_hours": hours,
+        "work_weekdays": sorted(set(chosen)),
+        "watch_processes": processes,
+    })
+    per_day = hours * 60.0 / len(saved["work_weekdays"])
+    print("\n%s a week over %d days, so %s a day."
+          % (hm(hours * 60), len(saved["work_weekdays"]), hm(per_day)))
+    print("Saved to %s" % SETTINGS_FILE)
+    print("\nEverything else - the idle limit, how often it samples, what")
+    print("counts as one sitting - is in that file too, with sensible")
+    print("defaults. Different hours on different days go in")
+    print('"daily_target_hours", for example {"0": 6, "4": 3}.')
+
+
+def show_settings():
+    print("Settings file: %s" % SETTINGS_FILE)
+    if not os.path.exists(SETTINGS_FILE):
+        print("   (not written yet - run  work setup  )")
+    print("Your hours live in: %s" % DATA)
+    print()
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    print("   %s a week" % hm(WEEKLY_TARGET_HOURS * 60))
+    for d in range(7):
+        t = target_for_weekday(d)
+        if t:
+            print("   %s  %s" % (names[d], hm(t)))
+    print()
+    print("   a sitting breaks after %d minutes quiet" % GAP_MINUTES)
+    print("   idle after %d minutes away" % (IDLE_LIMIT // 60))
+    print("   sampled every %d seconds" % SAMPLE_SECONDS)
+    if PROJECT_MARKERS:
+        print("   watching: %s" % ", ".join(PROJECT_MARKERS))
+
+
 def show_leave():
     leave = load_leave()
     print("Target: %s a week, %s per weekday (Mon-Fri)."
@@ -1232,6 +1356,10 @@ if __name__ == "__main__":
         if "--days" in sys.argv:
             n = int(sys.argv[sys.argv.index("--days") + 1])
         report(n)
+    elif cmd == "setup":
+        setup()
+    elif cmd == "settings":
+        show_settings()
     elif cmd == "probe":
         probe()
     else:

@@ -25,7 +25,7 @@ except ImportError:
 REFRESH_SECONDS = 15
 MAX_ROWS        = 5
 
-XLSX   = os.path.join(HERE, "worktime.xlsx")
+XLSX   = os.path.join(W.DATA, "worktime.xlsx")   # data, not code
 EXPORT = os.path.join(HERE, "worklog_excel.py")
 
 BG, FG, DIM   = "#1c1c1e", "#f2f2f7", "#8e8e93"

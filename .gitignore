@@ -1,14 +1,18 @@
-# Personal data - never commit these
+# Personal data lives in ~/worktracker, never here - but just in case
 activity.log
 manual.txt
 leave.txt
 detour.txt
 removed.txt
 activities.txt
+settings.json
 worktime.xlsx
 *.csv
 
-# macOS and Python
-.DS_Store
+# Built locally
+WorkTracker.app/
 __pycache__/
 *.pyc
+
+# macOS
+.DS_Store

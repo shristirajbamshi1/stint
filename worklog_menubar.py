@@ -36,7 +36,7 @@ except ImportError:
 REFRESH_SECONDS = 30
 WINDOW = os.path.join(HERE, "worklog_window.py")
 EXPORT = os.path.join(HERE, "worklog_excel.py")
-XLSX   = os.path.join(HERE, "worktime.xlsx")
+XLSX   = os.path.join(W.DATA, "worktime.xlsx")
 
 RIGHT_CLICK_TYPES = (3, 4)          # NSEventTypeRightMouseDown / Up
 CONTROL_KEY       = 1 << 18

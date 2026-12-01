@@ -1,18 +1,56 @@
 #!/bin/bash
-# Install worktracker into ~/worktracker and start it.
+# Set up worktracker. The code stays where you cloned it; your hours and
+# settings live in a separate folder, so updating never touches them.
 set -e
-DEST="$HOME/worktracker"
-SRC="$(cd "$(dirname "$0")" && pwd)"
+
+CODE="$(cd "$(dirname "$0")" && pwd)"
+DATA="${WORKTRACKER_HOME:-$HOME/worktracker}"
 AGENTS="$HOME/Library/LaunchAgents"
 PY="$(command -v python3 || echo /usr/bin/python3)"
 
-echo "Installing into $DEST"
-mkdir -p "$DEST" "$AGENTS"
-cp "$SRC"/worklog*.py "$DEST"/
-[ -f "$SRC/icon.png" ] && cp "$SRC/icon.png" "$DEST"/
+echo "Code:  $CODE"
+echo "Hours: $DATA"
+echo
 
-# --- a small app bundle, so the window has a name and an icon
-APP="$DEST/WorkTracker.app"
+mkdir -p "$DATA" "$AGENTS"
+
+write_agent() {                       # label, then the arguments
+    local label="$1"; shift
+    local args=""
+    for a in "$@"; do
+        args="$args
+        <string>$a</string>"
+    done
+    cat > "$AGENTS/$label.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>ProgramArguments</key>
+    <array>$args
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict><key>WORKTRACKER_HOME</key><string>$DATA</string></dict>
+    $EXTRA
+    <key>StandardErrorPath</key><string>/tmp/$label.err</string>
+</dict>
+</plist>
+PLIST
+}
+
+# --- the counter, always running
+EXTRA='<key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>'
+write_agent com.worktracker "$PY" "$CODE/worklog.py" watch
+
+# --- the spreadsheet, nightly
+EXTRA='<key>StartCalendarInterval</key>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>50</integer></dict>'
+write_agent com.worktracker.excel "$PY" "$CODE/worklog_excel.py"
+
+# --- a small app bundle for the window, kept with your data
+APP="$DATA/WorkTracker.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,66 +69,45 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 cat > "$APP/Contents/MacOS/WorkTracker" <<LAUNCH
 #!/bin/bash
-exec "$PY" "$DEST/worklog_window.py"
+export WORKTRACKER_HOME="$DATA"
+exec "$PY" "$CODE/worklog_window.py"
 LAUNCH
 chmod +x "$APP/Contents/MacOS/WorkTracker"
-[ -f "$DEST/icon.png" ] && sips -s format icns "$DEST/icon.png" \
+[ -f "$CODE/icon.png" ] && sips -s format icns "$CODE/icon.png" \
     --out "$APP/Contents/Resources/icon.icns" >/dev/null 2>&1 || true
 touch "$APP"
 
-# --- the counting loop
-cat > "$AGENTS/com.worktracker.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>com.worktracker</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/bin/python3</string>
-        <string>$DEST/worklog.py</string>
-        <string>watch</string>
-    </array>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
-    <key>StandardErrorPath</key><string>/tmp/worktracker.err</string>
-</dict>
-</plist>
-PLIST
-
-# --- the nightly spreadsheet
-cat > "$AGENTS/com.worktracker.excel.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>com.worktracker.excel</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$PY</string>
-        <string>$DEST/worklog_excel.py</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>50</integer></dict>
-    <key>StandardErrorPath</key><string>/tmp/worktracker-excel.err</string>
-</dict>
-</plist>
-PLIST
+# --- your hours, asked once
+if [ ! -f "$DATA/settings.json" ]; then
+    WORKTRACKER_HOME="$DATA" "$PY" "$CODE/worklog.py" setup
+else
+    echo "Keeping the settings already in $DATA/settings.json"
+fi
 
 for job in com.worktracker com.worktracker.excel; do
     launchctl unload "$AGENTS/$job.plist" 2>/dev/null || true
     launchctl load "$AGENTS/$job.plist"
 done
 
-echo
-echo "Done. Counting has started."
-echo
-echo "  open $APP            the floating window"
-echo "  python3 $DEST/worklog.py today"
-echo "  python3 $DEST/worklog.py week"
-echo
-echo "A shortcut is handy:"
-echo "  echo \"alias work='python3 $DEST/worklog.py'\" >> ~/.zshrc && source ~/.zshrc"
-echo
-echo "Set your weekly hours at the top of $DEST/worklog.py"
-echo "For the menu bar item:  pip3 install rumps && python3 $DEST/worklog_menubar.py"
+SHELLRC="$HOME/.zshrc"
+LINE="alias work='WORKTRACKER_HOME=\"$DATA\" python3 \"$CODE/worklog.py\"'"
+if ! grep -qF "alias work=" "$SHELLRC" 2>/dev/null; then
+    echo "$LINE" >> "$SHELLRC"
+    echo
+    echo "Added a 'work' shortcut to $SHELLRC"
+fi
+
+cat <<DONE
+
+Counting has started. Open a new Terminal tab, then:
+
+   work today
+   work week
+   open $APP
+
+Optional:
+   pip3 install openpyxl     the spreadsheet (CSV is written without it)
+   pip3 install rumps        the menu bar item
+
+To change your hours later:  work setup
+DONE

@@ -31,7 +31,7 @@ try:
 except ImportError:
     sys.exit("Could not find worklog.py - keep this file beside it.")
 
-DEFAULT_OUT = os.path.join(HERE, "worktime.xlsx")
+DEFAULT_OUT = os.path.join(W.DATA, "worktime.xlsx")
 DURATION    = "[h]:mm"
 SIGNED      = "[h]:mm;-[h]:mm"      # needs the 1904 date mode, set below
 

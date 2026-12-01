@@ -30,7 +30,7 @@ contracted week they were.
 
 ## Installing
 
-Requires macOS and Python 3. Then:
+Requires macOS and Python 3.
 
 ```
 git clone https://github.com/shristirajbamshi1/worktracker.git
@@ -38,15 +38,9 @@ cd worktracker
 ./install.sh
 ```
 
-That copies the scripts to `~/worktracker`, builds a small app bundle for
-the window, and starts the background counter at login.
-
-A shortcut is worth having:
-
-```
-echo "alias work='python3 ~/worktracker/worklog.py'" >> ~/.zshrc
-source ~/.zshrc
-```
+It asks three questions — how many hours a week, which days you work,
+and whether to watch a particular program — then starts counting and
+adds a `work` shortcut to your shell.
 
 Optional extras:
 
@@ -55,16 +49,52 @@ pip3 install openpyxl     # the spreadsheet (CSV is written without it)
 pip3 install rumps        # the menu bar item
 ```
 
-**Put your own hours in.** Open `~/worktracker/worklog.py` and set:
+## Code here, hours there
 
-```python
-WEEKLY_TARGET_HOURS = 37.5
-WORK_WEEKDAYS       = (0, 1, 2, 3, 4)     # Monday = 0
+The code stays in the folder you cloned. Your hours, settings and
+generated spreadsheet live in `~/worktracker`, which nothing in this
+repository ever writes to. So updating is just:
+
 ```
+git pull
+```
+
+Nothing of yours is touched. Point `WORKTRACKER_HOME` somewhere else if
+you would rather your data lived elsewhere:
+
+```
+WORKTRACKER_HOME=~/Documents/hours ./install.sh
+```
+
+## Settings
+
+`work setup` covers the common ones. Everything else is in
+`~/worktracker/settings.json`:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `weekly_target_hours` | 37.5 | hours you are contracted for |
+| `work_weekdays` | `[0,1,2,3,4]` | Monday is 0 |
+| `daily_target_hours` | `{}` | different hours on different days, e.g. `{"0": 6, "4": 3}` |
+| `idle_limit_seconds` | 300 | how long away from the keyboard still counts |
+| `gap_minutes` | 20 | a quiet stretch longer than this starts a new sitting |
+| `sample_seconds` | 20 | how often it looks |
+| `watch_processes` | `[]` | names to watch in the process list, for "open" and "busy" figures |
+| `busy_cpu_percent` | 10 | CPU above which a watched program counts as busy |
+
+Set `daily_target_hours` and the weekly figure becomes a total rather
+than something divided evenly — useful for a contract like six hours on
+Monday and three on Friday.
+
+Which apps count as which activity is a separate file,
+`~/worktracker/activities.txt`, written the first time you run
+`work activity`.
 
 ## Using it
 
 ```
+work setup                      your hours, any time
+work settings                   what it is using now
 work today                      today in detail
 work week                       this week against your target
 work balance                    surplus or deficit, week by week
@@ -91,6 +121,7 @@ Everything sits in `~/worktracker` as plain text you can read and edit:
 | `leave.txt` | days off |
 | `detour.txt` | time to leave out of the totals |
 | `activities.txt` | which apps count as which activity |
+| `settings.json` | your hours and the handful of other settings |
 | `worktime.xlsx` | the generated spreadsheet |
 
 Nothing leaves your Mac. `.gitignore` keeps all of it out of git.
