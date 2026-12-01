@@ -33,7 +33,7 @@ contracted week they were.
 Requires macOS and Python 3. Then:
 
 ```
-git clone https://github.com/YOURNAME/worktracker.git
+git clone https://github.com/shristirajbamshi1/worktracker.git
 cd worktracker
 ./install.sh
 ```
