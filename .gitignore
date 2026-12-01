@@ -1,0 +1,14 @@
+# Personal data - never commit these
+activity.log
+manual.txt
+leave.txt
+detour.txt
+removed.txt
+activities.txt
+worktime.xlsx
+*.csv
+
+# macOS and Python
+.DS_Store
+__pycache__/
+*.pyc
