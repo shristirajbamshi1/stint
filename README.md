@@ -1,4 +1,4 @@
-# worktracker
+# stint
 
 A quiet work-hours tracker for macOS. It samples every 20 seconds whether
 you are at the keyboard and which app is in front, and turns that into
@@ -35,7 +35,7 @@ contracted week they were.
 Requires macOS and Python 3.
 
 ```
-git clone https://github.com/shristirajbamshi1/worktracker.git
+git clone https://github.com/shristirajbamshi1/stint.git
 cd worktracker
 ./install.sh
 ```
