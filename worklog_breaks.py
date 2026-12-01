@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Hourly nudge to stand up, between set hours.
+"""A break when you have been working an hour without stopping.
 
     python3 worklog_breaks.py           # run it
     python3 worklog_breaks.py now       # show the window once, to see it
 
-It waits for the top of each hour inside the window you set, and only
-interrupts if you are actually at the Mac - no nagging an empty desk.
+It watches the sitting you are in - the same one the tracker counts -
+and interrupts once it passes an hour, inside the hours you set. Walk
+away and the sitting ends, so you are never nudged at an empty desk or
+scolded for a break you have already taken.
 
 Settings, if ~/worktracker/settings.json exists:
 
     "breaks": {
-        "from_hour": 10,
+        "from_hour": 9,
         "to_hour": 17,
-        "every_minutes": 60,
-        "snooze_minutes": 10,
-        "close_after_seconds": 120
+        "after_minutes": 60,
+        "snooze_minutes": 10
     }
 """
 import os, sys, time, random, datetime
@@ -33,12 +34,13 @@ except ImportError:
     sys.exit("This needs Python with Tk installed.")
 
 DEFAULTS = {
-    "from_hour":           10,
-    "to_hour":             17,
-    "every_minutes":       60,
-    "snooze_minutes":      10,
-    "close_after_seconds": 120,
+    "from_hour":      9,     # no nudges before this hour
+    "to_hour":        17,    # or after it
+    "after_minutes":  60,    # unbroken work before a break is suggested
+    "snooze_minutes": 10,
 }
+
+POLL_SECONDS = 30
 
 # Worked through in order, with a countdown for each.
 ROUTINE = [
@@ -75,28 +77,37 @@ def at_the_mac():
     return idle is None or idle <= 300
 
 
-def sitting_text():
-    """How long the current stretch of work has been, if it is known."""
+def current_sitting():
+    """(when this stretch of work began, minutes worked in it)."""
     if W is None:
-        return ""
+        return None, 0.0
     try:
         today = datetime.date.today()
         rows = sorted((t, wt) for t, _, _, wt in W.read_log()
                       if t.date() == today)
         if not rows:
-            return ""
+            return None, 0.0
         start = last = rows[0][0]
         for t, _ in rows[1:]:
             if (t - last).total_seconds() > W.GAP_MINUTES * 60:
                 start = t
             last = t
-        mins = int(round(sum(wt for t, wt in rows if t >= start)))
-        if mins < 25:
-            return ""
-        return ("You have been at it %dh%02dm." % (mins // 60, mins % 60)
-                if mins >= 60 else "You have been at it %d minutes." % mins)
+        # a sitting that ended a while ago is not the one you are in
+        if (datetime.datetime.now() - last).total_seconds() > \
+                W.GAP_MINUTES * 60:
+            return None, 0.0
+        return start, sum(wt for t, wt in rows if t >= start)
     except Exception:
+        return None, 0.0
+
+
+def sitting_text():
+    _start, mins = current_sitting()
+    mins = int(round(mins))
+    if mins < 25:
         return ""
+    return ("You have been at it %dh%02dm." % (mins // 60, mins % 60)
+            if mins >= 60 else "You have been at it %d minutes." % mins)
 
 
 def popup(conf):
@@ -209,43 +220,43 @@ def popup(conf):
     return state["snoozed"]
 
 
-def next_due(conf, after):
-    """The next reminder time at or after the given moment."""
-    step  = max(5, int(conf["every_minutes"]))
-    start = int(conf["from_hour"])
-    end   = int(conf["to_hour"])
-    when  = after.replace(second=0, microsecond=0)
-    for _ in range(24 * 60):
-        when += datetime.timedelta(minutes=1)
-        # the end hour is included, so 10 to 17 ends with one at 17:00
-        if when.hour < start or when.hour > end:
-            continue
-        if when.hour == end and when.minute > 0:
-            continue
-        minutes = (when.hour - start) * 60 + when.minute
-        if minutes % step == 0:
-            return when
-    return after + datetime.timedelta(hours=1)
+def within_hours(conf, now):
+    return int(conf["from_hour"]) <= now.hour < int(conf["to_hour"])
 
 
 def run():
     conf = settings()
-    print("Breaks every %d min between %02d:00 and %02d:00"
-          % (conf["every_minutes"], conf["from_hour"], conf["to_hour"]))
-    due = next_due(conf, datetime.datetime.now())
+    print("A break after %d minutes unbroken, between %02d:00 and %02d:00"
+          % (conf["after_minutes"], conf["from_hour"], conf["to_hour"]))
+
+    done_at = {}                 # sitting start -> minutes when last nudged
+    hold_until = datetime.datetime.min
+
     while True:
-        wait = (due - datetime.datetime.now()).total_seconds()
-        if wait > 0:
-            time.sleep(min(wait, 300))        # wake often, survive sleep
-            if datetime.datetime.now() < due:
-                continue
+        time.sleep(POLL_SECONDS)
+        now = datetime.datetime.now()
+        if now < hold_until:
+            continue
         conf = settings()
-        if at_the_mac():
-            if popup(conf):
-                due = datetime.datetime.now() + datetime.timedelta(
-                    minutes=int(conf["snooze_minutes"]))
-                continue
-        due = next_due(conf, datetime.datetime.now())
+        if not within_hours(conf, now):
+            continue
+        if not at_the_mac():
+            continue
+
+        start, mins = current_sitting()
+        if start is None:
+            continue
+        # forget sittings that have finished
+        done_at = {k: v for k, v in done_at.items() if k == start}
+        due_at = done_at.get(start, 0.0) + float(conf["after_minutes"])
+        if mins < due_at:
+            continue
+
+        done_at[start] = mins        # another hour before the next one
+        if popup(conf):
+            del done_at[start]       # snoozed: ask again shortly
+            hold_until = now + datetime.timedelta(
+                minutes=int(conf["snooze_minutes"]))
 
 
 if __name__ == "__main__":
