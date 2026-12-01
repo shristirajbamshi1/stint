@@ -68,6 +68,7 @@ DEFAULT_SETTINGS = {
     "sample_seconds":      20,
     "watch_processes":     [],
     "busy_cpu_percent":    10.0,
+    "breaks":              {},                   # see worklog_breaks.py
 }
 
 
