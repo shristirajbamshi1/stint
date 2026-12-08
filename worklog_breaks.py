@@ -18,7 +18,7 @@ Settings, if ~/stint/settings.json exists:
         "snooze_minutes": 10
     }
 """
-import os, sys, time, random, datetime
+import os, sys, time, json, random, datetime, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -34,10 +34,12 @@ except ImportError:
     sys.exit("This needs Python with Tk installed.")
 
 DEFAULTS = {
-    "from_hour":      9,     # no nudges before this hour
-    "to_hour":        17,    # or after it
-    "after_minutes":  60,    # unbroken work before a break is suggested
-    "snooze_minutes": 10,
+    "from_hour":        9,   # no nudges before this hour
+    "to_hour":          17,  # or after it
+    "after_minutes":    60,  # unbroken work before a break is suggested
+    "snooze_minutes":   10,
+    "detour_minutes":   30,  # how often to ask whether you are still off
+    "detour_idle_minutes": 5,  # walk away and a running detour ends itself
 }
 
 POLL_SECONDS = 30
@@ -49,6 +51,7 @@ ROUTINE = [
 ]
 
 BG, FG, DIM = "#1c1c1e", "#f2f2f7", "#8e8e93"
+RED = "#ff453a"
 TRACK = "#2f2f31"
 GREEN, BTN, BTN_HOV = "#30d158", "#2c2c2e", "#3a3a3c"
 
@@ -110,10 +113,48 @@ def sitting_text():
             if mins >= 60 else "You have been at it %d minutes." % mins)
 
 
+def notify(title, message):
+    """A macOS notification: the one thing that shows over full-screen apps."""
+    try:
+        subprocess.Popen(
+            ["/usr/bin/osascript", "-e",
+             'display notification %s with title %s sound name "Ping"'
+             % (json.dumps(message), json.dumps(title))],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def float_over_everything(root):
+    """Try to let this window show on whatever Space you are on.
+
+    An ordinary window cannot cover another app's full-screen Space.
+    Becoming an accessory app and marking the window as auxiliary is
+    the combination that sometimes can.
+    """
+    try:
+        from AppKit import NSApp
+        ACCESSORY            = 1          # NSApplicationActivationPolicy
+        CAN_JOIN_ALL_SPACES  = 1 << 0
+        FULLSCREEN_AUXILIARY = 1 << 8
+        STATUS_LEVEL         = 25
+        NSApp.setActivationPolicy_(ACCESSORY)
+        root.update_idletasks()
+        for window in NSApp.windows():
+            window.setCollectionBehavior_(window.collectionBehavior()
+                                          | CAN_JOIN_ALL_SPACES
+                                          | FULLSCREEN_AUXILIARY)
+            window.setLevel_(STATUS_LEVEL)
+        NSApp.activateIgnoringOtherApps_(True)
+    except Exception as exc:
+        sys.stderr.write("could not float the popup: %r\n" % (exc,))
+
+
 def popup(conf):
     """Work through the routine, a minute each. True if snoozed."""
     state = {"step": 0, "left": ROUTINE[0][2], "snoozed": False,
              "running": True}
+    notify("Time for a break", "%s - %s" % (ROUTINE[0][0], ROUTINE[0][1]))
 
     root = tk.Tk()
     root.title("Break")
@@ -215,9 +256,69 @@ def popup(conf):
     root.geometry("+%d+%d" % ((root.winfo_screenwidth() - w) // 2,
                               (root.winfo_screenheight() - h) // 3))
     root.lift()
+    float_over_everything(root)
     root.after(1000, tick)
     root.mainloop()
     return state["snoozed"]
+
+
+def detour_check(conf):
+    """Ask whether a long-running detour is still running. True if stopped."""
+    running = W.detour_running() if W else None
+    if not running:
+        return False
+    started, note = running
+    mins = (datetime.datetime.now() - started).total_seconds() / 60.0
+
+    stopped = {"yes": False}
+    root = tk.Tk()
+    root.title("Detour")
+    root.configure(bg=BG)
+    root.resizable(False, False)
+    root.attributes("-topmost", True)
+    pad = tk.Frame(root, bg=BG, padx=30, pady=24)
+    pad.pack()
+    tk.Label(pad, text="Still on a detour?", bg=BG, fg=RED,
+             font=("Helvetica", 24, "bold")).pack(anchor="w")
+    tk.Label(pad, text="%s so far \u2014 %s" % (hm(mins), note), bg=BG,
+             fg=FG, font=("Helvetica", 13)).pack(anchor="w", pady=(6, 0))
+    tk.Label(pad, text="None of it is counting as work.", bg=BG, fg=DIM,
+             font=("Helvetica", 11)).pack(anchor="w", pady=(8, 0))
+
+    def keep(_event=None):
+        root.destroy()
+
+    def stop(_event=None):
+        stopped["yes"] = True
+        W.detour_stop()
+        root.destroy()
+
+    row = tk.Frame(pad, bg=BG)
+    row.pack(anchor="e", pady=(18, 0))
+    for text, action in (("Still detouring", keep),
+                         ("Back to work", stop)):
+        b = tk.Label(row, text=text, bg=BTN, fg=FG, padx=16, pady=7,
+                     font=("Helvetica", 11), cursor="pointinghand")
+        b.pack(side="left", padx=(10, 0))
+        b.bind("<Button-1>", lambda _e, a=action: a())
+        b.bind("<Enter>", lambda e: e.widget.config(bg=BTN_HOV))
+        b.bind("<Leave>", lambda e: e.widget.config(bg=BTN))
+    root.bind("<Escape>", keep)
+    root.update_idletasks()
+    w, h = root.winfo_width(), root.winfo_height()
+    root.geometry("+%d+%d" % ((root.winfo_screenwidth() - w) // 2,
+                              (root.winfo_screenheight() - h) // 3))
+    root.lift()
+    float_over_everything(root)
+    notify("Still on a detour?", "%s so far, not counting" % hm(mins))
+    root.after(120 * 1000, keep)
+    root.mainloop()
+    return stopped["yes"]
+
+
+def hm(minutes):
+    m = int(round(abs(minutes)))
+    return "%dh%02dm" % (m // 60, m % 60) if m >= 60 else "%d min" % m
 
 
 def within_hours(conf, now):
@@ -230,6 +331,7 @@ def run():
           % (conf["after_minutes"], conf["from_hour"], conf["to_hour"]))
 
     done_at = {}                 # sitting start -> minutes when last nudged
+    detour_asked = {}            # detour start -> minutes when last asked
     hold_until = datetime.datetime.min
 
     while True:
@@ -238,6 +340,30 @@ def run():
         if now < hold_until:
             continue
         conf = settings()
+
+        # walked away? end the detour where you stopped, not now
+        running = W.detour_running() if W else None
+        if running and W is not None:
+            idle = W.idle_seconds()
+            limit = float(conf["detour_idle_minutes"]) * 60
+            if idle is not None and idle > limit:
+                stopped = W.detour_stop(
+                    at=now - datetime.timedelta(seconds=idle))
+                if stopped:
+                    print("detour ended at %s - you went idle"
+                          % stopped[1].strftime("%H:%M"))
+                detour_asked.clear()
+                continue
+
+        # a detour that has been running a while gets its own question
+        if running and at_the_mac():
+            mins = (now - running[0]).total_seconds() / 60.0
+            asked = detour_asked.get(running[0], 0.0)
+            if mins >= asked + float(conf["detour_minutes"]):
+                detour_asked[running[0]] = mins
+                detour_check(conf)
+            continue              # no break nudges while off on a detour
+
         if not within_hours(conf, now):
             continue
         if not at_the_mac():

@@ -4,13 +4,12 @@
 Needs rumps:   pip3 install rumps
 Run:           python3 worklog_menubar.py
 
-Click the title to open the floating window.
-Right-click (or control-click) for the menu.
+Click the title for the menu; the window is the first item.
 
 Keep it beside worklog.py. It only reads the log - the background loop
 does the counting.
 """
-import os, sys, subprocess, datetime
+import os, sys, time, subprocess, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -27,8 +26,8 @@ except ImportError:
 
 try:
     import objc
-    from Foundation import NSObject
-    from AppKit import NSApp
+    from Foundation import NSObject, NSAttributedString
+    from AppKit import NSApp, NSColor, NSForegroundColorAttributeName
     HAVE_APPKIT = True
 except ImportError:
     HAVE_APPKIT = False
@@ -60,6 +59,26 @@ def sitting_minutes(rows, today):
     return sum(wt for t, wt in mine if t >= start)
 
 
+def progress_bar(worked, target, width=16):
+    """A bar for the day, in blocks: filled against the target."""
+    if target <= 0:
+        return ""
+    done = max(0, min(width, int(round(width * worked / float(target)))))
+    return "\u2588" * done + "\u2591" * (width - done)
+
+
+def today_apps(rows, today, limit=5):
+    """Where today's time went, biggest first."""
+    tally = {}
+    for when, app, _flags, weight in rows:
+        if when.date() != today:
+            continue
+        name = W.label_for(app)
+        tally[name] = tally.get(name, 0.0) + weight
+    ranked = sorted(tally.items(), key=lambda kv: -kv[1])
+    return ranked[:limit]
+
+
 def figures():
     rows   = W.read_log()
     today  = datetime.date.today()
@@ -86,10 +105,29 @@ def figures():
             d += datetime.timedelta(days=1)
 
     return (worked_today, target_today, week_w, week_t, carried,
-            sitting_minutes(rows, today))
+            sitting_minutes(rows, today), today_apps(rows, today))
+
+
+APP_BUNDLE = os.path.join(W.DATA, "Stint.app")
 
 
 def open_window():
+    """Show the window, switching desktops to it if need be.
+
+    A normal window cannot sit on another app's full-screen Space, so
+    macOS keeps it on an ordinary desktop. Opening the app bundle makes
+    macOS activate it and take you to that desktop; a bare process would
+    leave the window sitting somewhere you cannot see.
+    """
+    if os.path.isdir(APP_BUNDLE):
+        subprocess.Popen(["/usr/bin/open", "-a", APP_BUNDLE])
+        return
+    try:
+        subprocess.run(["/usr/bin/pkill", "-f", "worklog_window.py"],
+                       capture_output=True, timeout=10)
+        time.sleep(0.4)
+    except Exception:
+        pass
     subprocess.Popen([sys.executable, WINDOW])
 
 
@@ -131,28 +169,26 @@ if HAVE_APPKIT:
 
 
 class WorkBar(rumps.App):
+    def set_title(self, text, red=False):
+        """The title, coloured. Falls back to plain text if AppKit is odd."""
+        self.title = text
+        if not HAVE_APPKIT:
+            return
+        try:
+            button = self._nsapp.nsstatusitem.button()
+            colour = (NSColor.systemRedColor() if red
+                      else NSColor.labelColor())
+            attributed = NSAttributedString.alloc().initWithString_attributes_(
+                text, {NSForegroundColorAttributeName: colour})
+            button.setAttributedTitle_(attributed)
+        except Exception:
+            pass
+
     def __init__(self):
         super(WorkBar, self).__init__("--", quit_button=None)
         self.handler = None
-        # built once and updated in place - rebuilding the menu would
-        # re-attach it to the status item and undo the click rewiring
-        self.rows = {
-            "today":   rumps.MenuItem("Today"),
-            "togo":    rumps.MenuItem(""),
-            "week":    rumps.MenuItem("Week"),
-            "carried": rumps.MenuItem("Carried in"),
-        }
-        self.menu = [
-            self.rows["today"], self.rows["togo"], None,
-            self.rows["week"], self.rows["carried"], None,
-            rumps.MenuItem("Open the window", callback=self.open_window),
-            rumps.MenuItem("Open the spreadsheet", callback=self.open_xlsx),
-            None,
-            rumps.MenuItem("Quit", callback=rumps.quit_application),
-        ]
         self.tick(None)
         rumps.Timer(self.tick, REFRESH_SECONDS).start()
-        rumps.Timer(self.wire_click, 1).start()
 
     # the status item only exists once the app is running, so this runs
     # on a short timer and then stops itself
@@ -174,9 +210,22 @@ class WorkBar(rumps.App):
 
     def tick(self, _sender):
         try:
-            today, target, week_w, week_t, carried, sitting = figures()
+            (today, target, week_w, week_t, carried, sitting,
+             apps) = figures()
         except Exception:
-            self.title = "--"
+            self.set_title("--")
+            return
+
+        running = W.detour_running()
+        if running:
+            off = (datetime.datetime.now() - running[0]).total_seconds() / 60
+            self.set_title("\u26a0 detour %s" % hm(off), red=True)
+            self.rows["today"].title = "On a detour since %s" \
+                % running[0].strftime("%H:%M")
+            self.rows["togo"].title = "   %s, not counting" % hm(off)
+            self.rows["week"].title = "Week  %s of %s" % (hm(week_w),
+                                                          hm(week_t))
+            self.rows["carried"].title = "Carried in  %s" % hm(carried)
             return
 
         left = target - today
@@ -190,15 +239,54 @@ class WorkBar(rumps.App):
             at_it = False
         if at_it and sitting >= 1:
             title += " (%s)" % hm(sitting)
-        self.title = title
+        self.set_title(title)
 
-        self.rows["today"].title = "Today  %s of %s" % (hm(today),
-                                                        hm(target))
-        self.rows["togo"].title = "   %s" % ("%s to go" % hm(left)
-                                             if left > 0
-                                             else "done, %s over" % hm(-left))
-        self.rows["week"].title = "Week  %s of %s" % (hm(week_w), hm(week_t))
-        self.rows["carried"].title = "Carried in  %s" % hm(carried)
+        detour = W.detour_running()
+        show = self.nothing
+        items = [
+            rumps.MenuItem("Today  %s of %s" % (hm(today), hm(target)),
+                           callback=show),
+            rumps.MenuItem("   %s" % ("%s to go" % hm(left) if left > 0
+                                      else "done, %s over" % hm(-left)),
+                           callback=show),
+            rumps.MenuItem("   %s" % progress_bar(today, target),
+                           callback=show),
+            None,
+            rumps.MenuItem("Week  %s of %s" % (hm(week_w), hm(week_t)),
+                           callback=show),
+            rumps.MenuItem("Carried in  %s" % hm(carried), callback=show),
+        ]
+        if apps:
+            items.append(None)
+            widest = max(m for _n, m in apps) or 1
+            for name, mins in apps:
+                blocks = max(1, int(round(10.0 * mins / widest)))
+                items.append(rumps.MenuItem(
+                    "%-12s %-10s %s" % (name[:12], "\u2588" * blocks,
+                                        hm(mins)), callback=show))
+        items += [
+            None,
+            rumps.MenuItem("Stop the detour" if detour else "Start a detour",
+                           callback=self.toggle_detour),
+            rumps.MenuItem("Open the window", callback=self.open_window),
+            rumps.MenuItem("Open the spreadsheet", callback=self.open_xlsx),
+            None,
+            rumps.MenuItem("Quit", callback=rumps.quit_application),
+        ]
+        self.menu.clear()
+        self.menu = items
+
+    def nothing(self, _sender):
+        """Items that only show a figure still need an action, or macOS
+        draws them greyed out as if they were disabled."""
+        return
+
+    def toggle_detour(self, _sender):
+        if W.detour_running():
+            W.detour_stop()
+        else:
+            W.detour_start("detour")
+        self.tick(None)
 
     def open_window(self, _sender):
         open_window()

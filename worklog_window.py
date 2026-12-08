@@ -7,7 +7,7 @@ the counting; this window only reads the log.
 
     python3 worklog_window.py
 """
-import os, sys, datetime, subprocess, collections, threading
+import os, sys, time, datetime, subprocess, collections, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -16,6 +16,21 @@ try:
     import worklog as W
 except ImportError:
     sys.exit("Could not find worklog.py - keep this file beside it.")
+
+def leave_the_dock_alone():
+    """Register as an accessory app before anything draws.
+
+    Done after Tk starts, macOS has already put a tile in the Dock and
+    keeps it there. This has to happen first.
+    """
+    try:
+        from AppKit import NSApplication
+        NSApplication.sharedApplication().setActivationPolicy_(1)
+    except Exception:
+        pass
+
+
+leave_the_dock_alone()
 
 try:
     import tkinter as tk
@@ -26,6 +41,8 @@ REFRESH_SECONDS = 15
 MAX_ROWS        = 5
 
 XLSX   = os.path.join(W.DATA, "worktime.xlsx")   # data, not code
+LOCK   = os.path.join(W.DATA, "window.pid")
+RAISE  = os.path.join(W.DATA, "window.raise")
 EXPORT = os.path.join(HERE, "worklog_excel.py")
 
 BG, FG, DIM   = "#1c1c1e", "#f2f2f7", "#8e8e93"
@@ -35,6 +52,7 @@ AHEAD, BEHIND = "#30d158", "#ff9f0a"
 RESTING       = "#5e5e63"
 BTN, BTN_HOV  = "#2c2c2e", "#3a3a3c"
 FIELD, ERROR  = "#323234", "#ff6961"
+RED, RED_DIM  = "#ff453a", "#5a2a28"
 
 WIDTH, ROW_H = 250, 24
 
@@ -173,16 +191,59 @@ def summarise(period="day", rng=None, grouping="app"):
                         - sum(wt for _, _, _, wt in t_rows)),
         "raw_today": sum(wt for _, _, _, wt in raw_today),
         "day_off":  today in leave,
+        "detour":   W.detour_running(),
     }
 
 
 # -------------------------------------------------------------------- window
 
+def running_elsewhere():
+    """True if another copy of THIS window is up.
+
+    Checking only that the recorded id is alive is not enough: macOS
+    reuses process ids, so a dead window's id can belong to something
+    else entirely. Ask what that process actually is.
+    """
+    try:
+        with open(LOCK) as fh:
+            pid = int(fh.read().strip())
+    except (OSError, ValueError):
+        return False
+    if pid == os.getpid():
+        return False
+    try:
+        out = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="],
+                             capture_output=True, text=True,
+                             timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "worklog_window.py" in out
+
+
+def ask_the_other_one_to_show():
+    """Leave a note the running window picks up within a second."""
+    try:
+        with open(RAISE, "w") as fh:
+            fh.write(str(os.getpid()))
+    except OSError:
+        pass
+
+
+def claim_the_lock():
+    try:
+        os.makedirs(W.DATA, exist_ok=True)
+        with open(LOCK, "w") as fh:
+            fh.write(str(os.getpid()))
+    except OSError:
+        pass
+
+
 class Window:
     def __init__(self):
         self.busy = False
         self.root = tk.Tk()
-        self.root.title("Work")
+        self.root.title("Stint")
+        self.set_icon()
         self.root.configure(bg=BG)
         self.root.attributes("-topmost", True)
         self.root.resizable(False, False)
@@ -260,8 +321,16 @@ class Window:
                               font=("Helvetica", 10))
         self.state.pack(side="left", padx=(5, 0))
 
+        self.detour_btn = tk.Label(pad, text="Start a detour", bg=BTN,
+                                   fg=DIM, font=("Helvetica", 10), pady=5,
+                                   cursor="pointinghand")
+        self.detour_btn.pack(fill="x", pady=(11, 0))
+        self.detour_btn.bind("<Button-1>", lambda _e: self.toggle_detour())
+        self.detour_btn.bind("<Enter>", lambda _e: self.hover_detour(True))
+        self.detour_btn.bind("<Leave>", lambda _e: self.hover_detour(False))
+
         bar = tk.Frame(pad, bg=BG)
-        bar.pack(fill="x", pady=(11, 0))
+        bar.pack(fill="x", pady=(8, 0))
 
         self.add_btn = tk.Label(bar, text="Add time / leave", bg=BTN, fg=FG,
                                 font=("Helvetica", 10), pady=6,
@@ -284,6 +353,9 @@ class Window:
         self.btn.bind("<Leave>",
                       lambda _e: self.busy or self.btn.config(bg=BTN))
 
+        # once the Cocoa window really exists, not before
+        self.root.after(400, self.follow_me_between_spaces)
+        self.root.after(2500, self.follow_me_between_spaces)
         self.refresh()
         self.root.mainloop()
 
@@ -319,6 +391,106 @@ class Window:
         if note:
             self.root.after(4000,
                             lambda: self.btn.config(text="Open spreadsheet"))
+
+    def watch_for_raise(self):
+        """Another copy was launched: come to the front instead."""
+        if os.path.exists(RAISE):
+            try:
+                os.remove(RAISE)
+            except OSError:
+                pass
+            try:
+                # Hiding and re-showing puts the window on whichever
+                # desktop you are on now; lift alone cannot cross Spaces.
+                self.root.withdraw()
+                self.root.update_idletasks()
+                self.root.deiconify()
+                self.root.lift()
+                self.root.attributes("-topmost", True)
+                self.root.focus_force()
+                try:                      # and bring the app itself forward
+                    subprocess.Popen(
+                        ["/usr/bin/osascript", "-e",
+                         'tell application "System Events" to set frontmost '
+                         'of (first process whose unix id is %d) to true'
+                         % os.getpid()],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+        self.root.after(1000, self.watch_for_raise)
+
+    def set_icon(self):
+        """Use the clock icon rather than the Python rocket.
+
+        The app bundle launches the framework's Python, so macOS shows
+        Python's own icon in the Dock. The only way past that is to
+        replace the icon of the running process.
+        """
+        path = os.path.join(HERE, "icon.png")
+        if not os.path.exists(path):
+            return
+        try:
+            self._icon = tk.PhotoImage(file=path)       # keep a reference
+            self.root.iconphoto(True, self._icon)
+        except Exception:
+            pass
+        try:
+            from AppKit import NSApplication, NSImage
+            image = NSImage.alloc().initWithContentsOfFile_(path)
+            if image is not None:
+                NSApplication.sharedApplication() \
+                    .setApplicationIconImage_(image)
+        except Exception as exc:
+            sys.stderr.write("could not set the dock icon: %r\n" % (exc,))
+
+    def follow_me_between_spaces(self):
+        """Show on every desktop, not only the one it was opened on.
+
+        Most of this person's apps are full-screen, so each lives on its
+        own Space. A plain window would sit on Desktop 1 for ever.
+        """
+        try:
+            from AppKit import NSApp
+            ACCESSORY            = 1       # no Dock icon, no app menu
+            CAN_JOIN_ALL_SPACES  = 1 << 0
+            FULLSCREEN_AUXILIARY = 1 << 8
+            STATUS_LEVEL         = 25
+
+            # Out of the Dock entirely. This is a utility window driven
+            # from the menu bar, and an accessory app's windows are also
+            # the kind macOS will let float over full-screen Spaces.
+            NSApp.setActivationPolicy_(ACCESSORY)
+
+            self.root.update_idletasks()
+            windows = list(NSApp.windows())
+            for window in windows:
+                window.setCollectionBehavior_(
+                    window.collectionBehavior()
+                    | CAN_JOIN_ALL_SPACES | FULLSCREEN_AUXILIARY)
+                window.setLevel_(STATUS_LEVEL)
+            NSApp.activateIgnoringOtherApps_(True)
+            sys.stderr.write("spaces: adjusted %d window(s), hidden from the "
+                             "dock\n" % len(windows))
+        except Exception as exc:
+            sys.stderr.write("could not set the window to follow spaces: "
+                             "%r\n" % (exc,))
+
+    # ---------------------------------------------------------- detouring
+
+    def hover_detour(self, on):
+        running = W.detour_running()
+        base = RED_DIM if running else BTN
+        self.detour_btn.config(bg=BTN_HOV if (on and not running)
+                               else (RED if (on and running) else base))
+
+    def toggle_detour(self):
+        if W.detour_running():
+            W.detour_stop()
+        else:
+            W.detour_start("detour")
+        self.refresh_now()
 
     # ---------------------------------------------------------- the period
 
@@ -683,7 +855,7 @@ class Window:
 
     # --------------------------------------------------------------- drawing
 
-    def draw_gauge(self, worked, target):
+    def draw_gauge(self, worked, target, detouring=False):
         g = self.gauge
         g.delete("all")
         g.create_rectangle(0, 0, WIDTH, 8, fill=TRACK, width=0)
@@ -691,8 +863,9 @@ class Window:
             return
         frac = min(1.0, worked / target)
         if frac > 0:
+            colour = RED if detouring else (AHEAD if frac >= 1 else BAR_NOW)
             g.create_rectangle(0, 0, max(3, int(WIDTH * frac)), 8,
-                               fill=AHEAD if frac >= 1 else BAR_NOW, width=0)
+                               fill=colour, width=0)
 
     empty_note = "no activity yet"
 
@@ -725,7 +898,17 @@ class Window:
         working = idle is not None and idle <= W.IDLE_LIMIT
 
         total = int(round(s["today"]))
-        self.total.config(text="%dh%02dm" % (total // 60, total % 60))
+        detour = s["detour"]
+        self.total.config(text="%dh%02dm" % (total // 60, total % 60),
+                          fg=RED if detour else FG)
+        if detour:
+            since = datetime.datetime.now() - detour[0]
+            self.detour_btn.config(
+                text="Stop the detour  \u00b7  %s"
+                     % short(since.total_seconds() / 60.0),
+                bg=RED_DIM, fg=RED)
+        else:
+            self.detour_btn.config(text="Start a detour", bg=BTN, fg=DIM)
 
         bits = []
         if s["sittings"]:
@@ -745,7 +928,7 @@ class Window:
         else:
             self.sub.config(text="   ".join(bits) or "nothing yet")
 
-        self.draw_gauge(s["today"], s["target"])
+        self.draw_gauge(s["today"], s["target"], bool(s["detour"]))
 
         if s["day_off"]:
             line1 = "day off — no target"
@@ -793,8 +976,14 @@ class Window:
                          if s["excluded"] >= 1 else "")
 
         self.dot.config(fg=AHEAD if working else RESTING)
-        if working:
-            self.state.config(text="on %s now" % (s["current"] or "?"))
+        self.state.config(fg=DIM)
+        if s["detour"]:
+            self.dot.config(fg=RED)
+            self.state.config(text="on a detour \u2014 not counting",
+                              fg=RED)
+        elif working:
+            self.state.config(text="on %s now" % (s["current"] or "?"),
+                              fg=DIM)
         elif idle is None:
             self.state.config(text="cannot read idle time")
         else:
@@ -805,4 +994,13 @@ class Window:
 
 
 if __name__ == "__main__":
-    Window()
+    claim_the_lock()           # recorded so the menu bar can find this one
+    try:
+        Window()
+    finally:
+        try:
+            if os.path.exists(LOCK) and \
+                    open(LOCK).read().strip() == str(os.getpid()):
+                os.remove(LOCK)
+        except OSError:
+            pass
