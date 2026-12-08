@@ -55,7 +55,15 @@ EXTRA='<key>RunAtLoad</key><true/>
 write_agent com.stint.breaks "$PY" "$CODE/worklog_breaks.py"
 
 # --- a small app bundle for the window, kept with your data
+#
+# The executable has to live inside the bundle. Point it at the python in
+# /Library/Frameworks and macOS walks up from that path, finds the Python.app
+# inside the framework, and treats the whole thing as Python - rocket icon in
+# the Dock, "Python" in the menu bar, and this Info.plist ignored. A copy of
+# the same binary sitting in Contents/MacOS makes Stint the app instead.
 APP="$DATA/Stint.app"
+PYHOME="$("$PY" -c 'import sys; print(sys.base_prefix)' 2>/dev/null || true)"
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -69,17 +77,40 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key>        <string>icon</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
     <key>NSHighResolutionCapable</key> <true/>
+    <key>LSUIElement</key>             <true/>
 </dict>
 </plist>
 PLIST
+
+# A copy of python, so the thing macOS sees running is inside the bundle.
+cp "$PY" "$APP/Contents/MacOS/stint-python" 2>/dev/null || true
+
 cat > "$APP/Contents/MacOS/Stint" <<LAUNCH
 #!/bin/bash
 export STINT_HOME="$DATA"
-exec "$PY" "$CODE/worklog_window.py"
+HERE="\$(cd "\$(dirname "\$0")" && pwd)"
+
+# The copied python needs telling where its own library lives.
+if [ -x "\$HERE/stint-python" ] && PYTHONHOME="$PYHOME" "\$HERE/stint-python" -c "" 2>/dev/null; then
+    export PYTHONHOME="$PYHOME"
+    exec "\$HERE/stint-python" "$CODE/worklog_window.py" >> "$DATA/window.log" 2>&1
+fi
+exec "$PY" "$CODE/worklog_window.py" >> "$DATA/window.log" 2>&1
 LAUNCH
 chmod +x "$APP/Contents/MacOS/Stint"
-[ -f "$CODE/icon.png" ] && sips -s format icns "$CODE/icon.png" \
-    --out "$APP/Contents/Resources/icon.icns" >/dev/null 2>&1 || true
+
+# sips cannot turn a png straight into an icns. Resize, then iconutil.
+if [ -f "$CODE/icon.png" ]; then
+    SET="$(mktemp -d)/icon.iconset"
+    mkdir -p "$SET"
+    for s in 16 32 128 256 512; do
+        sips -z $s $s "$CODE/icon.png" --out "$SET/icon_${s}x${s}.png" >/dev/null 2>&1 || true
+        sips -z $((s*2)) $((s*2)) "$CODE/icon.png" \
+             --out "$SET/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
+    done
+    iconutil -c icns "$SET" -o "$APP/Contents/Resources/icon.icns" >/dev/null 2>&1 || true
+    rm -rf "$(dirname "$SET")"
+fi
 touch "$APP"
 
 # --- your hours, asked once
