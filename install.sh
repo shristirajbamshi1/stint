@@ -54,6 +54,11 @@ EXTRA='<key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>'
 write_agent com.stint.breaks "$PY" "$CODE/worklog_breaks.py"
 
+# --- the menu bar item
+EXTRA='<key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>'
+write_agent com.stint.menubar "$PY" "$CODE/worklog_menubar.py"
+
 # --- a small app bundle for the window, kept with your data
 #
 # The executable has to live inside the bundle. Point it at the python in
@@ -120,7 +125,7 @@ else
     echo "Keeping the settings already in $DATA/settings.json"
 fi
 
-for job in com.stint com.stint.excel com.stint.breaks; do
+for job in com.stint com.stint.excel com.stint.breaks com.stint.menubar; do
     launchctl unload "$AGENTS/$job.plist" 2>/dev/null || true
     launchctl load "$AGENTS/$job.plist"
 done

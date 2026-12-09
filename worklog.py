@@ -23,6 +23,7 @@ name is running or using CPU.
     stint activity           # time by activity, today
     stint activity week      # ...this week
     stint activity month
+    stint detour start reading the news   # and later, stint detour stop
     stint detour 09:00-10:30 building the tracker
     stint detour monday 1:30 side project
     stint detours             # time excluded, and why
@@ -58,6 +59,7 @@ ACTIVITY_FILE = os.path.join(DATA, "activities.txt")
 DETOUR_FILE   = os.path.join(DATA, "detour.txt")
 TRASH_FILE    = os.path.join(DATA, "removed.txt")
 SETTINGS_FILE = os.path.join(DATA, "settings.json")
+RUNNING_FILE  = os.path.join(DATA, "detour_running.json")
 
 DEFAULT_SETTINGS = {
     "weekly_target_hours": 37.5,
@@ -69,6 +71,10 @@ DEFAULT_SETTINGS = {
     "watch_processes":     [],
     "busy_cpu_percent":    10.0,
     "breaks":              {},                   # see worklog_breaks.py
+    # Never counted as work: the lock screen, the password prompt, the
+    # screen saver. Matched against the frontmost app's name.
+    "ignore_apps":         ["loginwindow", "SecurityAgent",
+                            "ScreenSaverEngine", "LockScreen"],
 }
 
 
@@ -107,6 +113,13 @@ IDLE_LIMIT          = int(SETTINGS["idle_limit_seconds"])
 GAP_MINUTES         = int(SETTINGS["gap_minutes"])
 BUSY_CPU            = float(SETTINGS["busy_cpu_percent"])
 PROJECT_MARKERS     = tuple(SETTINGS["watch_processes"])
+IGNORE_APPS         = tuple(a.strip().lower()
+                            for a in SETTINGS["ignore_apps"] if a.strip())
+
+
+def ignored(app):
+    """True for the lock screen and anything else that is not work."""
+    return (app or "").strip().lower() in IGNORE_APPS
 
 NEW_STAMP = "%Y-%m-%d %H:%M:%S"
 OLD_STAMP = "%Y-%m-%d %H:%M"
@@ -276,6 +289,10 @@ def sample(previous=None):
     at_keyboard = idle is not None and idle <= IDLE_LIMIT
     if not (at_keyboard or busy):
         return None
+    app = frontmost_app()
+    if ignored(app) and not busy:
+        return previous          # the Mac is locked, or asking for a password
+
     stamp = datetime.datetime.now().strftime(NEW_STAMP)
     if stamp == (previous if previous is not None else last_stamp()):
         return previous
@@ -288,7 +305,7 @@ def sample(previous=None):
         flags.append("away")
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "a") as fh:
-        fh.write("\t".join([stamp, frontmost_app()] + flags) + "\n")
+        fh.write("\t".join([stamp, app] + flags) + "\n")
     return stamp
 
 
@@ -532,6 +549,54 @@ def restore_last():
     return kind, raw
 
 
+def detour_running():
+    """(started, note) if a detour is in progress, else None."""
+    try:
+        with open(RUNNING_FILE) as fh:
+            state = json.load(fh)
+        started = datetime.datetime.strptime(state["started"], NEW_STAMP)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return started, state.get("note") or "detour"
+
+
+def detour_start(note="detour"):
+    """Begin a detour now. Returns when it began."""
+    running = detour_running()
+    if running:
+        return running[0]
+    os.makedirs(DATA, exist_ok=True)
+    now = datetime.datetime.now().replace(microsecond=0)
+    with open(RUNNING_FILE, "w") as fh:
+        json.dump({"started": now.strftime(NEW_STAMP), "note": note}, fh)
+    return now
+
+
+def detour_stop(at=None):
+    """End it and write it down. Returns (start, end, note).
+
+    Pass `at` to end it at a particular moment - used when you walked
+    away and the detour should stop where you stopped, not now.
+    """
+    running = detour_running()
+    if not running:
+        return None
+    started, note = running
+    end = (at or datetime.datetime.now()).replace(microsecond=0)
+    if end < started:
+        end = started
+    try:
+        os.remove(RUNNING_FILE)
+    except OSError:
+        with open(RUNNING_FILE, "w") as fh:
+            fh.write("{}")
+    if (end - started).total_seconds() >= 60 and end.date() == started.date():
+        append_detour("%s %s-%s %s" % (started.strftime("%Y-%m-%d"),
+                                       started.strftime("%H:%M"),
+                                       end.strftime("%H:%M"), note))
+    return started, end, note
+
+
 def parse_detour_line(raw):
     """-> (date, start, end, minutes, note). start/end or minutes is set."""
     line = raw.split("#")[0].strip()
@@ -569,13 +634,18 @@ def parse_detour_line(raw):
 
 def load_detours():
     out = []
-    if not os.path.exists(DETOUR_FILE):
-        return out
-    with open(DETOUR_FILE) as fh:
-        for raw in fh:
-            entry = parse_detour_line(raw)
-            if entry:
-                out.append(entry)
+    if os.path.exists(DETOUR_FILE):
+        with open(DETOUR_FILE) as fh:
+            for raw in fh:
+                entry = parse_detour_line(raw)
+                if entry:
+                    out.append(entry)
+    running = detour_running()
+    if running:                       # the one in progress counts live
+        started, note = running
+        now = datetime.datetime.now()
+        if now > started:
+            out.append((started.date(), started, now, None, note))
     return out
 
 
@@ -666,6 +736,7 @@ def read_log(include_manual=True, with_detours=True):
                     rows.append((t, app, {"manual"}, weight))
                     have.add(t)
                 t += step
+    rows = [r for r in rows if not ignored(r[1])]
     rows.sort(key=lambda r: r[0])
     if with_detours:
         rows, _ = apply_detours(rows)
@@ -1132,6 +1203,8 @@ def show_settings():
     print("   a sitting breaks after %d minutes quiet" % GAP_MINUTES)
     print("   idle after %d minutes away" % (IDLE_LIMIT // 60))
     print("   sampled every %d seconds" % SAMPLE_SECONDS)
+    if IGNORE_APPS:
+        print("   never counted: %s" % ", ".join(SETTINGS["ignore_apps"]))
     if PROJECT_MARKERS:
         print("   watching: %s" % ", ".join(PROJECT_MARKERS))
 
@@ -1245,6 +1318,25 @@ if __name__ == "__main__":
         if "--weeks" in sys.argv:
             n = int(sys.argv[sys.argv.index("--weeks") + 1])
         show_balance(n)
+    elif cmd == "detour" and arg.strip().lower().startswith("start"):
+        note = " ".join(sys.argv[3:]).strip() or "detour"
+        began = detour_start(note)
+        print("Detour running since %s (%s)."
+              % (began.strftime("%H:%M"), note))
+        print("Stop it with  stint detour stop  , or in the window.")
+    elif cmd == "detour" and arg.strip().lower() in ("stop", "end"):
+        done = detour_stop()
+        if not done:
+            print("No detour is running.")
+        else:
+            a, b, note = done
+            mins = (b - a).total_seconds() / 60.0
+            print("Detour ended: %s, %s-%s (%s)."
+                  % (hm(mins), a.strftime("%H:%M"), b.strftime("%H:%M"), note))
+            if mins < 1:
+                print("Under a minute, so nothing was taken off.")
+            else:
+                show_week(week_start(a.date()))
     elif cmd == "detour":
         entry = append_detour(" ".join(sys.argv[2:]))
         if not entry:

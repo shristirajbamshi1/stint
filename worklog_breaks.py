@@ -43,6 +43,7 @@ DEFAULTS = {
 }
 
 POLL_SECONDS = 30
+GIVE_UP_SECONDS = 600     # a window nobody answers goes away by itself
 
 # Worked through in order, with a countdown for each.
 ROUTINE = [
@@ -258,6 +259,7 @@ def popup(conf):
     root.lift()
     float_over_everything(root)
     root.after(1000, tick)
+    root.after(GIVE_UP_SECONDS * 1000, finish)   # unanswered: close itself
     root.mainloop()
     return state["snoozed"]
 
@@ -325,6 +327,25 @@ def within_hours(conf, now):
     return int(conf["from_hour"]) <= now.hour < int(conf["to_hour"])
 
 
+ANSWERED_YES = 2          # the dialog's way of saying snoozed / stopped
+
+
+def in_its_own_process(mode):
+    """Show one dialog as a separate process, and wait for it.
+
+    Tk on macOS does not clean up after itself well enough to open a
+    second window later in the same process: destroy() returns, but the
+    window stays on screen as a dead picture because nothing pumps the
+    event loop again. A process that exits cannot leave a ghost behind.
+    """
+    try:
+        return subprocess.call([sys.executable,
+                                os.path.abspath(__file__), mode])
+    except Exception as exc:
+        sys.stderr.write("could not show the %s window: %r\n" % (mode, exc))
+        return 0
+
+
 def run():
     conf = settings()
     print("A break after %d minutes unbroken, between %02d:00 and %02d:00"
@@ -333,6 +354,15 @@ def run():
     done_at = {}                 # sitting start -> minutes when last nudged
     detour_asked = {}            # detour start -> minutes when last asked
     hold_until = datetime.datetime.min
+
+    # Starting up in the middle of a stretch is not a reason to interrupt:
+    # take the minutes already worked as though they had just been nudged,
+    # so the next break is a full stretch away.
+    began, worked = current_sitting()
+    if began is not None:
+        done_at[began] = worked
+        print("already %d minutes into a stretch - next break after %d more"
+              % (worked, conf["after_minutes"]))
 
     while True:
         time.sleep(POLL_SECONDS)
@@ -361,7 +391,7 @@ def run():
             asked = detour_asked.get(running[0], 0.0)
             if mins >= asked + float(conf["detour_minutes"]):
                 detour_asked[running[0]] = mins
-                detour_check(conf)
+                in_its_own_process("detour")
             continue              # no break nudges while off on a detour
 
         if not within_hours(conf, now):
@@ -379,14 +409,24 @@ def run():
             continue
 
         done_at[start] = mins        # another hour before the next one
-        if popup(conf):
+        if in_its_own_process("now") == ANSWERED_YES:
             del done_at[start]       # snoozed: ask again shortly
             hold_until = now + datetime.timedelta(
                 minutes=int(conf["snooze_minutes"]))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "now":
-        popup(settings())
+    asked = sys.argv[1] if len(sys.argv) > 1 else ""
+    if asked in ("now", "detour"):
+        shown = popup if asked == "now" else detour_check
+        try:
+            answered = shown(settings())
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        # Leave by the shortest road. Tk on macOS can hang on the way
+        # out, and a dialog process that will not die is a window that
+        # will not close.
+        os._exit(ANSWERED_YES if answered else 0)
     else:
         run()

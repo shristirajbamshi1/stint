@@ -17,21 +17,6 @@ try:
 except ImportError:
     sys.exit("Could not find worklog.py - keep this file beside it.")
 
-def leave_the_dock_alone():
-    """Register as an accessory app before anything draws.
-
-    Done after Tk starts, macOS has already put a tile in the Dock and
-    keeps it there. This has to happen first.
-    """
-    try:
-        from AppKit import NSApplication
-        NSApplication.sharedApplication().setActivationPolicy_(1)
-    except Exception:
-        pass
-
-
-leave_the_dock_alone()
-
 try:
     import tkinter as tk
 except ImportError:
@@ -471,7 +456,7 @@ class Window:
                     | CAN_JOIN_ALL_SPACES | FULLSCREEN_AUXILIARY)
                 window.setLevel_(STATUS_LEVEL)
             NSApp.activateIgnoringOtherApps_(True)
-            sys.stderr.write("spaces: adjusted %d window(s), hidden from the "
+            sys.stdout.write("spaces: adjusted %d window(s), hidden from the "
                              "dock\n" % len(windows))
         except Exception as exc:
             sys.stderr.write("could not set the window to follow spaces: "
