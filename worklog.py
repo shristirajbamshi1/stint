@@ -43,7 +43,7 @@ leave.txt, and time you add by hand - work away from the Mac, or days
 before tracking started - goes in manual.txt. All three are read
 together, so hand-entered time counts everywhere.
 """
-import os, sys, time, json, datetime, subprocess, collections
+import os, sys, time, json, datetime, subprocess, collections, warnings
 
 # Where the code lives, and where your hours live. Keeping them apart
 # means updating the code never touches your data or your settings.
@@ -605,9 +605,13 @@ def parse_detour_line(raw):
     bits = line.split()
     if len(bits) < 2:
         return None
-    day, rest = resolve_date(bits[0]), bits[1:]
-    if day is None and len(bits) >= 3:
-        day, rest = resolve_date(" ".join(bits[:2])), bits[2:]
+    if looks_like_time(bits[0]):
+        # "08:40-11:05 building stint" - no day given, so today
+        day, rest = datetime.date.today(), bits
+    else:
+        day, rest = resolve_date(bits[0]), bits[1:]
+        if day is None and len(bits) >= 3:
+            day, rest = resolve_date(" ".join(bits[:2])), bits[2:]
     if day is None or not rest:
         return None
     if (len(rest) >= 2 and "-" not in rest[0]
@@ -879,6 +883,14 @@ def top(apps, n):
     return sorted(apps.items(), key=lambda kv: -kv[1])[:n]
 
 
+def looks_like_time(token):
+    """True for 09:00 or 09:00-10:30, which name a time and not a day."""
+    if "-" in token:
+        a, b = token.split("-", 1)
+        return bool(parse_clock(a) and parse_clock(b))
+    return bool(parse_clock(token))
+
+
 def resolve_date(arg):
     arg = (arg or "").strip().lower()
     today = datetime.date.today()
@@ -892,7 +904,9 @@ def resolve_date(arg):
             return today - datetime.timedelta(days=back)
     for fmt in ("%Y-%m-%d", "%d %b", "%b %d", "%d/%m", "%m/%d"):
         try:
-            d = datetime.datetime.strptime(arg, fmt).date()
+            with warnings.catch_warnings():     # a day without a year is fine
+                warnings.simplefilter("ignore")
+                d = datetime.datetime.strptime(arg, fmt).date()
             return d if "%Y" in fmt else d.replace(year=today.year)
         except ValueError:
             continue
