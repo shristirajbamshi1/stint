@@ -663,7 +663,12 @@ def append_detour(line):
         if fresh:
             fh.write("# Time to leave out of the totals.\n")
             fh.write("# <date> <start-end or duration> [what it was]\n")
-        fh.write(line.strip() + "\n")
+        # Write the day out in full. Storing "08:40-11:05" as typed would
+        # mean "today" again every time the file is read.
+        day, a, b, mins, note = entry
+        span = ("%s-%s" % (a.strftime("%H:%M"), b.strftime("%H:%M"))
+                if a else "%dm" % int(round(mins)))
+        fh.write("%s %s %s\n" % (day.isoformat(), span, note))
     return entry
 
 
